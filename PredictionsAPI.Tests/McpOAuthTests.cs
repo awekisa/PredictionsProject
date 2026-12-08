@@ -76,8 +76,8 @@ public class McpOAuthTests
         {
             (await mcp.ListToolsAsync()).Should().NotBeEmpty();
             var current = await mcp.CallToolAsync("get_current_user");
-            current.IsError.Should().NotBeTrue();
             var text = string.Join(" ", current.Content.OfType<TextContentBlock>().Select(x => x.Text));
+            current.IsError.Should().NotBeTrue("get_current_user returned: {0}", text);
             text.Should().Contain("alice").And.Contain("app:read");
             foreach (var tool in new[] { "list_tournaments", "get_global_standings" })
                 (await mcp.CallToolAsync(tool)).IsError.Should().NotBeTrue();

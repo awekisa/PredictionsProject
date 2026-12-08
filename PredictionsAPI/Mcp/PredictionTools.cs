@@ -21,14 +21,18 @@ public record McpFootballRow(string Stage, string? Group, StandingRowResponse St
 
 // Only this explicit tool class is registered. Services retain the website's business rules.
 public sealed class PredictionTools(ITournamentService tournaments, IGameService games,
-    IPredictionService predictions, IStandingsService standings, IFootballSyncService football, AppDbContext db)
+    IPredictionService predictions, IStandingsService standings, IFootballSyncService football, AppDbContext db,
+    IHttpContextAccessor httpContextAccessor)
 {
     [McpOperation(McpScopes.AppRead)]
     [McpServerTool(Name = "get_current_user", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true), Description("Read the delegated account identity, current roles and connection scopes. Never returns credentials.")]
-    public McpCurrentUser GetCurrentUser(ClaimsPrincipal user) => new(
-        user.FindFirstValue(ClaimTypes.NameIdentifier)!, user.Identity!.Name!,
-        user.FindAll(ClaimTypes.Role).Select(c => c.Value).Order().ToArray(),
-        user.FindAll(McpAuthentication.ScopeClaim).Select(c => c.Value).Order().ToArray());
+    public McpCurrentUser GetCurrentUser()
+    {
+        var user = GetDelegatedUser();
+        return new(user.FindFirstValue(ClaimTypes.NameIdentifier)!, user.Identity!.Name!,
+            user.FindAll(ClaimTypes.Role).Select(c => c.Value).Order().ToArray(),
+            user.FindAll(McpAuthentication.ScopeClaim).Select(c => c.Value).Order().ToArray());
+    }
 
     [McpOperation(McpScopes.AppRead)]
     [McpServerTool(Name = "list_tournaments", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true), Description("List tournaments ordered by ID. Lists use offset pagination: default limit 50, maximum 100; follow nextOffset until null.")]
@@ -55,10 +59,10 @@ public sealed class PredictionTools(ITournamentService tournaments, IGameService
 
     [McpOperation(McpScopes.AppRead)]
     [McpServerTool(Name = "get_my_predictions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true), Description("Read only the delegated account's predictions in a tournament, ordered by prediction ID. Uses offset/limit pagination.")]
-    public async Task<McpPage<PredictionResponse>> GetMyPredictions(ClaimsPrincipal user, int tournamentId, int offset = 0, int limit = 50)
+    public async Task<McpPage<PredictionResponse>> GetMyPredictions(int tournamentId, int offset = 0, int limit = 50)
     {
         await GetTournament(tournamentId);
-        return Page((await predictions.GetMyPredictionsAsync(tournamentId, user.FindFirstValue(ClaimTypes.NameIdentifier)!)).OrderBy(x => x.Id), offset, limit);
+        return Page((await predictions.GetMyPredictionsAsync(tournamentId, GetDelegatedUser().FindFirstValue(ClaimTypes.NameIdentifier)!)).OrderBy(x => x.Id), offset, limit);
     }
 
     [McpOperation(McpScopes.AppRead)]
@@ -110,10 +114,22 @@ public sealed class PredictionTools(ITournamentService tournaments, IGameService
 
     [McpOperation(McpScopes.PredictionsWrite, "gameId")]
     [McpServerTool(Name = "save_my_prediction", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true), Description("Save or overwrite the delegated account's prediction before its original deadline. gameId must be positive; homeGoals and awayGoals must be nonnegative integers. Repeating updates the same record. The server never retries mutations.")]
-    public async Task<PredictionResponse> SaveMyPrediction(ClaimsPrincipal user, int gameId, int homeGoals, int awayGoals) =>
-        await predictions.PlacePredictionAsync(gameId, user.FindFirstValue(ClaimTypes.NameIdentifier)!,
+    public async Task<PredictionResponse> SaveMyPrediction(int gameId, int homeGoals, int awayGoals) =>
+        await predictions.PlacePredictionAsync(gameId, GetDelegatedUser().FindFirstValue(ClaimTypes.NameIdentifier)!,
             new PlacePredictionRequest { HomeGoals = homeGoals, AwayGoals = awayGoals })
         ?? throw new ToolInputException("Game not found or predictions are closed for this game.");
+
+    // The authenticated HTTP request supplies identity, never the tool argument schema.
+    private ClaimsPrincipal GetDelegatedUser()
+    {
+        var user = httpContextAccessor.HttpContext?.User;
+        if (user?.Identity?.IsAuthenticated != true ||
+            user.FindFirstValue(McpAuthentication.TokenIdClaim) is null ||
+            user.FindFirstValue(ClaimTypes.NameIdentifier) is null)
+            throw new ToolInputException("An authenticated MCP account is required.");
+
+        return user;
+    }
 
     private static IEnumerable<StandingEntryResponse> StableStandings(IEnumerable<StandingEntryResponse> rows) =>
         rows.OrderBy(x => x.UserDisplayName, StringComparer.Ordinal).ThenBy(x => x.Points).ThenBy(x => x.CorrectScores)

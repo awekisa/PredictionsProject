@@ -49,7 +49,15 @@ public partial class McpProtocolTests
         }
         var save = tools.Single(t => t.Name == "save_my_prediction");
         save.ProtocolTool.Annotations!.IdempotentHint.Should().BeTrue();
-        save.ProtocolTool.InputSchema.GetProperty("properties").TryGetProperty("userId", out _).Should().BeFalse();
+        foreach (var name in new[] { "get_current_user", "get_my_predictions", "save_my_prediction" })
+        {
+            var schema = tools.Single(t => t.Name == name).ProtocolTool.InputSchema;
+            if (schema.TryGetProperty("properties", out var properties))
+            {
+                properties.TryGetProperty("user", out _).Should().BeFalse();
+                properties.TryGetProperty("userId", out _).Should().BeFalse();
+            }
+        }
         var user = await Success(client, "get_current_user");
         user.GetProperty("accountId").GetString().Should().Be("alice");
         user.GetProperty("displayName").GetString().Should().Be("alice");
