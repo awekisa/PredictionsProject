@@ -50,13 +50,14 @@ jobs:
         run: |
           set -euo pipefail
           cleanup() {
-            if [ "$?" -ne 0 ]; then
+            if [ "$1" -ne 0 ]; then
               docker logs predictions-smoke-api || true
+              docker logs predictions-smoke-db || true
             fi
             docker rm -fv predictions-smoke-api predictions-smoke-db >/dev/null 2>&1 || true
             docker network rm predictions-smoke >/dev/null 2>&1 || true
           }
-          trap cleanup EXIT
+          trap 'cleanup "$?"' EXIT
           docker network create predictions-smoke
           docker build --tag predictions-api-smoke PredictionsAPI
           docker run -d --name predictions-smoke-db --network predictions-smoke \

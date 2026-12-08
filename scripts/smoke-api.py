@@ -4,7 +4,7 @@ import json
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener, Request
 
 base = f"http://127.0.0.1:{int(sys.argv[1])}/api"
@@ -30,7 +30,7 @@ for attempt in range(60):
     try:
         request("GET", "/health")
         break
-    except (URLError, TimeoutError, RuntimeError):
+    except (OSError, RuntimeError):
         if attempt == 59:
             raise
         time.sleep(2)
