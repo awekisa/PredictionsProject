@@ -32,13 +32,48 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Restore
         run: dotnet restore PredictionsAPI.Tests/PredictionsAPI.Tests.csproj
 
       - name: Test
         run: dotnet test PredictionsAPI.Tests/PredictionsAPI.Tests.csproj --no-restore --verbosity normal
+
+  api-container-smoke:
+    name: API Container Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and verify the production image against disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          cleanup() {
+            if [ "$?" -ne 0 ]; then
+              docker logs predictions-smoke-api || true
+            fi
+            docker rm -fv predictions-smoke-api predictions-smoke-db >/dev/null 2>&1 || true
+            docker network rm predictions-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create predictions-smoke
+          docker build --tag predictions-api-smoke PredictionsAPI
+          docker run -d --name predictions-smoke-db --network predictions-smoke \
+            -e POSTGRES_PASSWORD=integration-test-only \
+            -e POSTGRES_DB=predictions_smoke \
+            postgres:16
+          timeout 60 bash -c 'until docker exec predictions-smoke-db pg_isready -h 127.0.0.1 -U postgres -d predictions_smoke; do sleep 1; done'
+          docker run -d --name predictions-smoke-api --network predictions-smoke \
+            -p 127.0.0.1::8080 \
+            -e 'ConnectionStrings__DefaultConnection=Host=predictions-smoke-db;Database=predictions_smoke;Username=postgres;Password=integration-test-only' \
+            -e 'JwtSettings__SecretKey=synthetic-smoke-only-key-not-for-deploy' \
+            -e 'AdminSettings__Email=admin@smoke.invalid' \
+            -e 'AdminSettings__Password=SyntheticAdminPass123!' \
+            -e 'FootballApi__BaseUrl=http://127.0.0.1:1/' \
+            predictions-api-smoke
+          port="$(docker port predictions-smoke-api 8080/tcp | cut -d: -f2)"
+          python3 scripts/smoke-api.py "$port"
 
   # ─── Job 2: Frontend Cypress E2E tests ─────────────────────────────────────
   frontend-tests:
